@@ -42,6 +42,22 @@ services:
       postgres:
         condition: service_healthy
 
+
+  worker:
+    build:
+      context: .
+      dockerfile: applications/provisioning-worker/Dockerfile
+    image: labforge-provisioning-worker:1.0
+    container_name: labforge-provisioning-worker
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      POLL_INTERVAL_SECONDS: 5
+      SIMULATION_SECONDS: 3
+    depends_on:
+      postgres:
+        condition: service_healthy
+
 volumes:
   labforge_postgres_data:
     name: labforge_postgres_data

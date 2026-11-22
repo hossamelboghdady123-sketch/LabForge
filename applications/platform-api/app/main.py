@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models import Environment
+from app.models import Environment, ProvisioningJob
 
 
 app = FastAPI(
@@ -231,4 +231,88 @@ def update_environment_status(
         "name": environment.name,
         "status": environment.status,
         "message": "Environment status updated successfully"
+    }
+
+
+@app.post(
+    "/api/v1/environments/{environment_id}/provision",
+    status_code=202
+)
+def request_environment_provisioning(
+    environment_id: str,
+    db: Session = Depends(get_db)
+):
+    environment = db.query(Environment).filter(
+        Environment.id == environment_id
+    ).first()
+
+    if environment is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Environment not found"
+        )
+
+    if environment.status not in ["requested", "failed"]:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"Cannot request provisioning "
+                f"for environment with status {environment.status}"
+            )
+        )
+
+    active_job = db.query(ProvisioningJob).filter(
+        ProvisioningJob.environment_id == environment_id,
+        ProvisioningJob.status.in_(["pending", "running"])
+    ).first()
+
+    if active_job is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="An active provisioning job already exists"
+        )
+
+    job = ProvisioningJob(
+        id=str(uuid4()),
+        environment_id=environment_id,
+        status="pending",
+        attempts=0
+    )
+
+    db.add(job)
+    db.commit()
+    db.refresh(job)
+
+    return {
+        "job_id": job.id,
+        "environment_id": job.environment_id,
+        "status": job.status,
+        "message": "Provisioning job queued successfully"
+    }
+
+
+@app.get("/api/v1/jobs/{job_id}")
+def get_provisioning_job(
+    job_id: str,
+    db: Session = Depends(get_db)
+):
+    job = db.query(ProvisioningJob).filter(
+        ProvisioningJob.id == job_id
+    ).first()
+
+    if job is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Provisioning job not found"
+        )
+
+    return {
+        "job_id": job.id,
+        "environment_id": job.environment_id,
+        "status": job.status,
+        "attempts": job.attempts,
+        "created_at": job.created_at.isoformat() if job.created_at else None,
+        "started_at": job.started_at.isoformat() if job.started_at else None,
+        "finished_at": job.finished_at.isoformat() if job.finished_at else None,
+        "error_message": job.error_message
     }

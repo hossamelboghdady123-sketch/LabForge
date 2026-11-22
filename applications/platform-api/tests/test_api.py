@@ -259,3 +259,117 @@ def test_invalid_lifecycle_status(client):
     )
 
     assert response.status_code == 422
+
+
+def test_request_provisioning_success(client):
+    environment_id = create_lifecycle_environment(client)
+
+    response = client.post(
+        f"/api/v1/environments/{environment_id}/provision"
+    )
+
+    assert response.status_code == 202
+    assert response.json()["environment_id"] == environment_id
+    assert response.json()["status"] == "pending"
+    assert response.json()["job_id"] is not None
+    assert response.json()["message"] == "Provisioning job queued successfully"
+
+
+def test_request_provisioning_environment_not_found(client):
+    response = client.post(
+        "/api/v1/environments/non-existent-id/provision"
+    )
+
+    assert response.status_code == 404
+
+
+def test_duplicate_provisioning_job_rejected(client):
+    environment_id = create_lifecycle_environment(client)
+
+    first_response = client.post(
+        f"/api/v1/environments/{environment_id}/provision"
+    )
+
+    assert first_response.status_code == 202
+
+    second_response = client.post(
+        f"/api/v1/environments/{environment_id}/provision"
+    )
+
+    assert second_response.status_code == 409
+    assert second_response.json()["detail"] == (
+        "An active provisioning job already exists"
+    )
+
+
+def test_get_provisioning_job_success(client):
+    environment_id = create_lifecycle_environment(client)
+
+    provision_response = client.post(
+        f"/api/v1/environments/{environment_id}/provision"
+    )
+
+    job_id = provision_response.json()["job_id"]
+
+    response = client.get(
+        f"/api/v1/jobs/{job_id}"
+    )
+
+    assert response.status_code == 200
+    assert response.json()["job_id"] == job_id
+    assert response.json()["environment_id"] == environment_id
+    assert response.json()["status"] == "pending"
+    assert response.json()["attempts"] == 0
+    assert response.json()["created_at"] is not None
+    assert response.json()["started_at"] is None
+    assert response.json()["finished_at"] is None
+    assert response.json()["error_message"] is None
+
+
+def test_get_completed_provisioning_job(client):
+    environment_id = create_lifecycle_environment(client)
+
+    provision_response = client.post(
+        f"/api/v1/environments/{environment_id}/provision"
+    )
+
+    job_id = provision_response.json()["job_id"]
+
+    from app.models import ProvisioningJob
+    from datetime import datetime, timezone
+
+    db = TestingSessionLocal()
+
+    try:
+        job = db.query(ProvisioningJob).filter(
+            ProvisioningJob.id == job_id
+        ).first()
+
+        job.status = "completed"
+        job.attempts = 1
+        job.started_at = datetime.now(timezone.utc)
+        job.finished_at = datetime.now(timezone.utc)
+
+        db.commit()
+
+    finally:
+        db.close()
+
+    response = client.get(
+        f"/api/v1/jobs/{job_id}"
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "completed"
+    assert response.json()["attempts"] == 1
+    assert response.json()["started_at"] is not None
+    assert response.json()["finished_at"] is not None
+
+
+def test_get_provisioning_job_not_found(client):
+    response = client.get(
+        "/api/v1/jobs/non-existent-job-id"
+    )
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Provisioning job not found"
