@@ -19,6 +19,7 @@ LEASE_RENEW_INTERVAL_SECONDS = int(
     os.getenv("LEASE_RENEW_INTERVAL_SECONDS", "20")
 )
 MAX_ATTEMPTS = int(os.getenv("MAX_ATTEMPTS", "3"))
+FAIL_UNTIL_ATTEMPT = int(os.getenv("FAIL_UNTIL_ATTEMPT", "0"))
 
 
 if LEASE_DURATION_SECONDS <= LEASE_RENEW_INTERVAL_SECONDS:
@@ -103,7 +104,8 @@ def claim_next_job():
             result = {
                 "job_id": job.id,
                 "environment_id": job.environment_id,
-                "lease_owner": owner
+                "lease_owner": owner,
+                "attempts": job.attempts
             }
 
             logger.info(
@@ -207,7 +209,7 @@ def renew_lease(job_id, owner, lost_lease):
             return
 
 
-def execute_provisioning(environment_id):
+def execute_provisioning(environment_id, attempt_number):
     """
     Local simulation only.
     No AWS or real infrastructure is created here.
@@ -219,6 +221,11 @@ def execute_provisioning(environment_id):
     )
 
     time.sleep(SIMULATION_SECONDS)
+
+    if attempt_number <= FAIL_UNTIL_ATTEMPT:
+        raise RuntimeError(
+            f"Intentional test failure on attempt {attempt_number}"
+        )
 
     logger.info(
         "Simulated provisioning completed for %s",
@@ -341,7 +348,7 @@ def process_job(job_data):
     heartbeat.start()
 
     try:
-        execute_provisioning(environment_id)
+        execute_provisioning(environment_id, job_data['attempts'])
 
         if lost_lease.is_set():
             raise RuntimeError("Lease ownership lost during execution")
