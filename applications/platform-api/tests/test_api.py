@@ -161,3 +161,101 @@ def test_delete_environment_not_found(client):
     )
 
     assert response.status_code == 404
+
+
+def create_lifecycle_environment(client):
+    response = client.post(
+        "/api/v1/environments",
+        json={
+            "name": "lifecycle-test",
+            "environment_type": "development",
+            "owner": "hossam"
+        }
+    )
+    assert response.status_code == 201
+    return response.json()["id"]
+
+
+def test_requested_to_provisioning(client):
+    environment_id = create_lifecycle_environment(client)
+
+    response = client.patch(
+        f"/api/v1/environments/{environment_id}/status",
+        json={"status": "provisioning"}
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "provisioning"
+
+
+def test_requested_to_ready_rejected(client):
+    environment_id = create_lifecycle_environment(client)
+
+    response = client.patch(
+        f"/api/v1/environments/{environment_id}/status",
+        json={"status": "ready"}
+    )
+
+    assert response.status_code == 409
+
+
+def test_provisioning_to_ready(client):
+    environment_id = create_lifecycle_environment(client)
+
+    client.patch(
+        f"/api/v1/environments/{environment_id}/status",
+        json={"status": "provisioning"}
+    )
+
+    response = client.patch(
+        f"/api/v1/environments/{environment_id}/status",
+        json={"status": "ready"}
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "ready"
+
+
+def test_provisioning_to_failed_and_retry(client):
+    environment_id = create_lifecycle_environment(client)
+
+    client.patch(
+        f"/api/v1/environments/{environment_id}/status",
+        json={"status": "provisioning"}
+    )
+
+    failed_response = client.patch(
+        f"/api/v1/environments/{environment_id}/status",
+        json={"status": "failed"}
+    )
+
+    assert failed_response.status_code == 200
+    assert failed_response.json()["status"] == "failed"
+
+    retry_response = client.patch(
+        f"/api/v1/environments/{environment_id}/status",
+        json={"status": "provisioning"}
+    )
+
+    assert retry_response.status_code == 200
+    assert retry_response.json()["status"] == "provisioning"
+
+
+def test_lifecycle_environment_not_found(client):
+    response = client.patch(
+        "/api/v1/environments/non-existent-id/status",
+        json={"status": "provisioning"}
+    )
+
+    assert response.status_code == 404
+
+
+def test_invalid_lifecycle_status(client):
+    environment_id = create_lifecycle_environment(client)
+
+    response = client.patch(
+        f"/api/v1/environments/{environment_id}/status",
+        json={"status": "deleted"}
+    )
+
+    assert response.status_code == 422

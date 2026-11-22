@@ -23,6 +23,14 @@ class EnvironmentRequest(BaseModel):
     owner: str = Field(min_length=2, max_length=100)
 
 
+class EnvironmentStatusUpdate(BaseModel):
+    status: Literal[
+        "provisioning",
+        "ready",
+        "failed"
+    ]
+
+
 @app.get("/health")
 def health_check():
     return {
@@ -174,3 +182,53 @@ def delete_environment(
     db.commit()
 
     return Response(status_code=204)
+
+
+ALLOWED_TRANSITIONS = {
+    "requested": ["provisioning"],
+    "provisioning": ["ready", "failed"],
+    "failed": ["provisioning"],
+    "ready": []
+}
+
+
+@app.patch("/api/v1/environments/{environment_id}/status")
+def update_environment_status(
+    environment_id: str,
+    request: EnvironmentStatusUpdate,
+    db: Session = Depends(get_db)
+):
+    environment = db.query(Environment).filter(
+        Environment.id == environment_id
+    ).first()
+
+    if environment is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Environment not found"
+        )
+
+    allowed_statuses = ALLOWED_TRANSITIONS.get(
+        environment.status, []
+    )
+
+    if request.status not in allowed_statuses:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"Cannot transition from "
+                f"{environment.status} to {request.status}"
+            )
+        )
+
+    environment.status = request.status
+
+    db.commit()
+    db.refresh(environment)
+
+    return {
+        "id": environment.id,
+        "name": environment.name,
+        "status": environment.status,
+        "message": "Environment status updated successfully"
+    }
