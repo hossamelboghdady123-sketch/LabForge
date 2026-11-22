@@ -50,6 +50,16 @@ class ProvisioningJob(Base):
 
     started_at = Column(DateTime(timezone=True), nullable=True)
 
+    lease_expires_at = Column(
+        DateTime(timezone=True),
+        nullable=True
+    )
+
+    lease_owner = Column(
+        String(36),
+        nullable=True
+    )
+
     finished_at = Column(DateTime(timezone=True), nullable=True)
 
     error_message = Column(Text, nullable=True)
