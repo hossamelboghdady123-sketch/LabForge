@@ -1,8 +1,8 @@
 from datetime import datetime, timezone
 from uuid import uuid4
-from typing import Literal
+from typing import Literal, Optional
 
-from fastapi import FastAPI, HTTPException, Depends, Response
+from fastapi import FastAPI, HTTPException, Depends, Response, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -288,6 +288,60 @@ def request_environment_provisioning(
         "environment_id": job.environment_id,
         "status": job.status,
         "message": "Provisioning job queued successfully"
+    }
+
+
+@app.get("/api/v1/jobs")
+def list_provisioning_jobs(
+    status: Optional[str] = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    db: Session = Depends(get_db)
+):
+    query = (
+        db.query(ProvisioningJob, Environment.name)
+        .join(
+            Environment,
+            ProvisioningJob.environment_id == Environment.id
+        )
+    )
+
+    if status is not None:
+        query = query.filter(ProvisioningJob.status == status)
+
+    total = query.count()
+
+    results = (
+        query
+        .order_by(
+            ProvisioningJob.created_at.desc(),
+            ProvisioningJob.id.desc()
+        )
+        .offset(offset)
+        .limit(limit)
+        .all()
+    )
+
+    jobs = []
+
+    for job, environment_name in results:
+        jobs.append({
+            "job_id": job.id,
+            "environment_id": job.environment_id,
+            "environment_name": environment_name,
+            "status": job.status,
+            "attempts": job.attempts,
+            "created_at": job.created_at.isoformat() if job.created_at else None,
+            "started_at": job.started_at.isoformat() if job.started_at else None,
+            "finished_at": job.finished_at.isoformat() if job.finished_at else None,
+            "error_message": job.error_message
+        })
+
+    return {
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+        "jobs": jobs
     }
 
 

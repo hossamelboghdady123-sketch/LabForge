@@ -373,3 +373,90 @@ def test_get_provisioning_job_not_found(client):
 
     assert response.status_code == 404
     assert response.json()["detail"] == "Provisioning job not found"
+
+
+def test_list_provisioning_jobs(client):
+    environment_id = create_lifecycle_environment(client)
+
+    provision_response = client.post(
+        f"/api/v1/environments/{environment_id}/provision"
+    )
+
+    job_id = provision_response.json()["job_id"]
+
+    response = client.get("/api/v1/jobs")
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["total"] >= 1
+    assert data["limit"] == 50
+    assert data["offset"] == 0
+
+    matching_jobs = [
+        job for job in data["jobs"]
+        if job["job_id"] == job_id
+    ]
+
+    assert len(matching_jobs) == 1
+
+    job = matching_jobs[0]
+
+    assert job["environment_id"] == environment_id
+    assert job["environment_name"] is not None
+    assert job["status"] == "pending"
+    assert job["attempts"] == 0
+    assert job["created_at"] is not None
+    assert job["started_at"] is None
+    assert job["finished_at"] is None
+
+
+def test_list_provisioning_jobs_status_filter(client):
+    environment_id = create_lifecycle_environment(client)
+
+    provision_response = client.post(
+        f"/api/v1/environments/{environment_id}/provision"
+    )
+
+    job_id = provision_response.json()["job_id"]
+
+    response = client.get("/api/v1/jobs?status=pending")
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["total"] >= 1
+    assert all(job["status"] == "pending" for job in data["jobs"])
+    assert any(job["job_id"] == job_id for job in data["jobs"])
+
+
+def test_list_provisioning_jobs_pagination(client):
+    first_environment_id = create_lifecycle_environment(client)
+    second_environment_id = create_lifecycle_environment(client)
+
+    first_job = client.post(
+        f"/api/v1/environments/{first_environment_id}/provision"
+    ).json()["job_id"]
+
+    second_job = client.post(
+        f"/api/v1/environments/{second_environment_id}/provision"
+    ).json()["job_id"]
+
+    first_page = client.get("/api/v1/jobs?limit=1&offset=0")
+    second_page = client.get("/api/v1/jobs?limit=1&offset=1")
+
+    assert first_page.status_code == 200
+    assert second_page.status_code == 200
+
+    assert len(first_page.json()["jobs"]) == 1
+    assert len(second_page.json()["jobs"]) == 1
+
+    first_page_id = first_page.json()["jobs"][0]["job_id"]
+    second_page_id = second_page.json()["jobs"][0]["job_id"]
+
+    assert first_page_id != second_page_id
+    assert {first_job, second_job}.issubset(
+        {first_page_id, second_page_id}
+    )
