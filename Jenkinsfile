@@ -9,66 +9,57 @@ pipeline {
 
     environment {
         CI = 'true'
-        PROJECT_SOURCE = '/home/hossam/labforge-platform'
     }
 
     stages {
-        stage('Prepare Source') {
+        stage('Verify SCM Checkout') {
             steps {
                 sh '''
                     set -eu
-                    mkdir -p source reports
 
-                    rsync -a --delete \
-                      --exclude='.git/' \
-                      --exclude='.env' \
-                      --exclude='.env.*' \
-                      --exclude='**/venv/' \
-                      --exclude='**/.venv/' \
-                      --exclude='**/node_modules/' \
-                      --exclude='**/.pytest_cache/' \
-                      --exclude='**/__pycache__/' \
-                      --exclude='*.backup*' \
-                      --exclude='*.before_operations' \
-                      --exclude='dist/' \
-                      "$PROJECT_SOURCE/" "$WORKSPACE/source/"
+                    echo "===== GIT CHECKOUT ====="
+                    git rev-parse --short=12 HEAD
+                    git status --short
 
-                    test -f source/applications/platform-api/app/main.py
-                    test -f source/applications/provisioning-worker/worker.py
-                    test -f source/applications/developer-portal/package-lock.json
+                    echo "===== REQUIRED FILES ====="
+                    test -f applications/platform-api/app/main.py
+                    test -f applications/provisioning-worker/worker.py
+                    test -f applications/developer-portal/package-lock.json
+                    test -f applications/platform-api/Dockerfile
+                    test -f applications/provisioning-worker/Dockerfile
+                    test -f applications/developer-portal/Dockerfile
+                    test -f applications/developer-portal/nginx.conf
                 '''
             }
         }
 
         stage('Python Setup') {
             steps {
-                dir('source') {
-                    sh '''
-                        set -eu
-                        python3 -m venv .ci-venv
-                        . .ci-venv/bin/activate
+                sh '''
+                    set -eu
 
-                        python -m pip install \
-                          -r applications/platform-api/requirements.txt \
-                          -r applications/provisioning-worker/requirements.txt
+                    python3 -m venv .ci-venv
+                    . .ci-venv/bin/activate
 
-                        python --version
-                        python -m pytest --version
-                    '''
-                }
+                    python -m pip install \
+                      -r applications/platform-api/requirements.txt \
+                      -r applications/provisioning-worker/requirements.txt
+
+                    python --version
+                    python -m pytest --version
+                '''
             }
         }
 
         stage('API Tests') {
             steps {
-                dir('source') {
+                dir('applications/platform-api') {
                     sh '''
                         set -eu
-                        . .ci-venv/bin/activate
-                        cd applications/platform-api
+                        . "$WORKSPACE/.ci-venv/bin/activate"
 
                         python -m pytest -q tests \
-                          --junitxml="$WORKSPACE/reports/api-tests.xml"
+                          --junitxml="$WORKSPACE/reports-api-tests.xml"
                     '''
                 }
             }
@@ -76,14 +67,13 @@ pipeline {
 
         stage('Worker Tests') {
             steps {
-                dir('source') {
+                dir('applications/provisioning-worker') {
                     sh '''
                         set -eu
-                        . .ci-venv/bin/activate
-                        cd applications/provisioning-worker
+                        . "$WORKSPACE/.ci-venv/bin/activate"
 
                         python -m pytest -q tests \
-                          --junitxml="$WORKSPACE/reports/worker-tests.xml"
+                          --junitxml="$WORKSPACE/reports-worker-tests.xml"
                     '''
                 }
             }
@@ -91,25 +81,24 @@ pipeline {
 
         stage('Integration Tests') {
             steps {
-                dir('source') {
-                    sh '''
-                        set -eu
-                        . .ci-venv/bin/activate
+                sh '''
+                    set -eu
+                    . "$WORKSPACE/.ci-venv/bin/activate"
 
-                        export PYTHONPATH="$WORKSPACE/source/applications/platform-api:$WORKSPACE/source/applications/provisioning-worker"
+                    export PYTHONPATH="$WORKSPACE/applications/platform-api:$WORKSPACE/applications/provisioning-worker"
 
-                        python -m pytest -q tests/integration \
-                          --junitxml=../reports/integration-tests.xml
-                    '''
-                }
+                    python -m pytest -q tests/integration \
+                      --junitxml="$WORKSPACE/reports-integration-tests.xml"
+                '''
             }
         }
 
         stage('Frontend CI') {
             steps {
-                dir('source/applications/developer-portal') {
+                dir('applications/developer-portal') {
                     sh '''
                         set -eu
+
                         npm ci --no-audit --no-fund
                         npm run lint
                         npm run build
@@ -117,17 +106,48 @@ pipeline {
                 }
             }
         }
+
+        stage('Docker Image Build') {
+            steps {
+                sh '''
+                    set -eu
+
+                    SHORT_SHA=$(git rev-parse --short=12 HEAD)
+
+                    echo "Building Docker images for commit: $SHORT_SHA"
+
+                    docker build \
+                      -t "labforge-platform-api:$SHORT_SHA" \
+                      -t "labforge-platform-api:ci" \
+                      applications/platform-api
+
+                    docker build \
+                      -f applications/provisioning-worker/Dockerfile \
+                      -t "labforge-provisioning-worker:$SHORT_SHA" \
+                      -t "labforge-provisioning-worker:ci" \
+                      .
+
+                    docker build \
+                      -t "labforge-developer-portal:$SHORT_SHA" \
+                      -t "labforge-developer-portal:ci" \
+                      applications/developer-portal
+
+                    echo "===== BUILT IMAGES ====="
+                    docker image ls | grep labforge
+                '''
+            }
+        }
     }
 
     post {
         always {
             junit(
-                testResults: 'reports/*.xml',
+                testResults: 'reports-*.xml',
                 allowEmptyResults: true
             )
 
             archiveArtifacts(
-                artifacts: 'source/applications/developer-portal/dist/**',
+                artifacts: 'applications/developer-portal/dist/**',
                 allowEmptyArchive: true,
                 fingerprint: true
             )
