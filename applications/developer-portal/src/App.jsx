@@ -29,6 +29,32 @@ function StatusBadge({ status }) {
   return <span className={`status-badge status-${normalized}`}>{normalized}</span>
 }
 
+function formatTimestamp(value) {
+  if (!value) return '—'
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? '—' : date.toLocaleString()
+}
+
+function formatDuration(start, finish) {
+  if (!start) return '—'
+  const startTime = new Date(start).getTime()
+  const endTime = finish ? new Date(finish).getTime() : Date.now()
+
+  if (Number.isNaN(startTime) || Number.isNaN(endTime) || endTime < startTime) {
+    return '—'
+  }
+
+  const seconds = Math.floor((endTime - startTime) / 1000)
+  if (seconds < 60) return `${seconds}s`
+
+  const minutes = Math.floor(seconds / 60)
+  const remainingSeconds = seconds % 60
+  if (minutes < 60) return `${minutes}m ${remainingSeconds}s`
+
+  const hours = Math.floor(minutes / 60)
+  return `${hours}h ${minutes % 60}m`
+}
+
 function App() {
   const [environments, setEnvironments] = useState([])
   const [jobs, setJobs] = useState([])
@@ -212,6 +238,35 @@ function App() {
     }
   }
 
+  // Environment Details state and data loader.
+  const [selectedEnvironment, setSelectedEnvironment] = useState(null)
+  const [environmentJobs, setEnvironmentJobs] = useState([])
+  const [detailsLoading, setDetailsLoading] = useState(false)
+
+  async function openEnvironmentDetails(environment) {
+    setSelectedEnvironment(environment)
+    setEnvironmentJobs([])
+    setDetailsLoading(true)
+
+    try {
+      const [environmentData, jobsData] = await Promise.all([
+        apiRequest(`/environments/${environment.id}`),
+        apiRequest(
+          `/jobs?environment_id=${encodeURIComponent(environment.id)}&limit=100&offset=0`
+        )
+      ])
+
+      setSelectedEnvironment(environmentData.environment || environmentData)
+      setEnvironmentJobs(jobsData.jobs || [])
+    } catch (error) {
+      notify(error.message, 'error')
+    } finally {
+      setDetailsLoading(false)
+    }
+  }
+
+  const latestEnvironmentJob = environmentJobs[0] || null
+
   const recentJobs = [...jobs].sort(
     (a, b) => (b.created_at || '').localeCompare(a.created_at || '')
   )
@@ -339,10 +394,18 @@ function App() {
                 ) : filteredEnvironments.map((env) => (
                   <tr key={env.id}>
                     <td>
-                      <div className="env-name">
-                        <div className="env-icon">{env.environment_type === 'production' ? '◆' : '◇'}</div>
-                        <div><strong>{env.name}</strong><small>{env.id.slice(0, 8)}...</small></div>
-                      </div>
+                      <button
+                        type="button"
+                        className="env-name env-name-trigger"
+                        onClick={() => openEnvironmentDetails(env)}
+                        title="View environment details"
+                      >
+                        <span className="env-icon">{env.environment_type === 'production' ? '◆' : '◇'}</span>
+                        <span className="env-name-copy">
+                          <strong>{env.name}</strong>
+                          <small>{env.id.slice(0, 8)}...</small>
+                        </span>
+                      </button>
                     </td>
                     <td><span className={`type-pill ${env.environment_type}`}>{env.environment_type}</span></td>
                     <td>{env.owner}</td>
@@ -552,6 +615,183 @@ function App() {
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Environment Details Modal */}
+      {selectedEnvironment && (
+        <div
+          className="modal-backdrop"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setSelectedEnvironment(null)
+          }}
+        >
+          <section
+            className="modal details-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="environment-details-title"
+          >
+            <div className="modal-heading">
+              <div>
+                <div className="eyebrow">ENVIRONMENT RESOURCE</div>
+                <h2 id="environment-details-title">{selectedEnvironment.name}</h2>
+                <p>Environment configuration, lifecycle and provisioning history.</p>
+              </div>
+              <button
+                type="button"
+                className="close-button"
+                onClick={() => setSelectedEnvironment(null)}
+                aria-label="Close environment details"
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="details-section">
+              <div className="details-section-heading">
+                <h3>Environment Overview</h3>
+                <button
+                  type="button"
+                  className="action-button"
+                  onClick={() => openEnvironmentDetails(selectedEnvironment)}
+                  disabled={detailsLoading}
+                >
+                  {detailsLoading ? 'Refreshing...' : '↻ Refresh'}
+                </button>
+              </div>
+
+              <div className="details-grid">
+                <div className="detail-item">
+                  <span>Environment name</span>
+                  <strong>{selectedEnvironment.name}</strong>
+                </div>
+                <div className="detail-item">
+                  <span>Type</span>
+                  <strong>{selectedEnvironment.environment_type}</strong>
+                </div>
+                <div className="detail-item">
+                  <span>Owner</span>
+                  <strong>{selectedEnvironment.owner}</strong>
+                </div>
+                <div className="detail-item">
+                  <span>Current status</span>
+                  <StatusBadge status={selectedEnvironment.status} />
+                </div>
+                <div className="detail-item detail-wide">
+                  <span>Environment ID</span>
+                  <code>{selectedEnvironment.id}</code>
+                </div>
+                <div className="detail-item detail-wide">
+                  <span>Created at</span>
+                  <strong>{formatTimestamp(selectedEnvironment.created_at)}</strong>
+                </div>
+              </div>
+            </div>
+
+            <div className="details-section">
+              <h3>Lifecycle Timeline</h3>
+              <div className="lifecycle-timeline">
+                {[
+                  {
+                    label: 'Requested',
+                    timestamp: selectedEnvironment.created_at,
+                    state: 'complete'
+                  },
+                  {
+                    label: 'Provisioning',
+                    timestamp: latestEnvironmentJob?.started_at,
+                    state: selectedEnvironment.status === 'requested'
+                      ? 'pending'
+                      : selectedEnvironment.status === 'provisioning'
+                        ? 'active'
+                        : 'complete'
+                  },
+                  {
+                    label: selectedEnvironment.status === 'failed' ? 'Failed' : 'Ready',
+                    timestamp: latestEnvironmentJob?.finished_at,
+                    state: selectedEnvironment.status === 'ready'
+                      ? 'complete'
+                      : selectedEnvironment.status === 'failed'
+                        ? 'failed'
+                        : 'pending'
+                  }
+                ].map((step) => (
+                  <div className={`lifecycle-step ${step.state}`} key={step.label}>
+                    <span className="lifecycle-marker" />
+                    <div>
+                      <strong>{step.label}</strong>
+                      <small>{formatTimestamp(step.timestamp)}</small>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <p className="details-note">
+                Timeline timestamps use the environment creation time and the latest job record.
+              </p>
+            </div>
+
+            <div className="details-section">
+              <div className="details-section-heading">
+                <h3>Provisioning Jobs</h3>
+                <span className="count-label">{environmentJobs.length} jobs</span>
+              </div>
+
+              {detailsLoading ? (
+                <div className="details-empty">Loading environment details...</div>
+              ) : environmentJobs.length === 0 ? (
+                <div className="details-empty">No provisioning jobs recorded for this environment.</div>
+              ) : (
+                <div className="table-wrap details-jobs-wrap">
+                  <table className="jobs-table details-jobs-table">
+                    <thead>
+                      <tr>
+                        <th>JOB</th>
+                        <th>STATUS</th>
+                        <th>ATTEMPTS</th>
+                        <th>DURATION</th>
+                        <th>CREATED</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {environmentJobs.map((job) => (
+                        <tr key={job.job_id}>
+                          <td>
+                            <div className="job-details">
+                              <strong>{job.job_id.slice(0, 8)}...</strong>
+                              <small>{job.job_id}</small>
+                            </div>
+                          </td>
+                          <td><StatusBadge status={job.status} /></td>
+                          <td>{job.attempts}</td>
+                          <td>{formatDuration(job.started_at, job.finished_at)}</td>
+                          <td className="date-cell">{formatTimestamp(job.created_at)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {environmentJobs.filter((job) => job.error_message).map((job) => (
+                <div className="details-error" key={`${job.job_id}-error`}>
+                  <strong>Job error · {job.job_id.slice(0, 8)}</strong>
+                  <p>{job.error_message}</p>
+                </div>
+              ))}
+            </div>
+
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => setSelectedEnvironment(null)}
+              >
+                Close
+              </button>
+            </div>
+          </section>
         </div>
       )}
     </div>

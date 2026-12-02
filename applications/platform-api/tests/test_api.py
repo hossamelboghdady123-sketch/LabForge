@@ -460,3 +460,47 @@ def test_list_provisioning_jobs_pagination(client):
     assert {first_job, second_job}.issubset(
         {first_page_id, second_page_id}
     )
+
+def test_list_provisioning_jobs_by_environment(client):
+    first_environment_id = create_lifecycle_environment(client)
+    second_environment_id = create_lifecycle_environment(client)
+
+    first_response = client.post(
+        f"/api/v1/environments/{first_environment_id}/provision"
+    )
+    second_response = client.post(
+        f"/api/v1/environments/{second_environment_id}/provision"
+    )
+
+    assert first_response.status_code == 202
+    assert second_response.status_code == 202
+
+    first_job_id = first_response.json()["job_id"]
+
+    response = client.get(
+        f"/api/v1/jobs?environment_id={first_environment_id}"
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["total"] == 1
+    assert len(data["jobs"]) == 1
+    assert data["jobs"][0]["job_id"] == first_job_id
+    assert data["jobs"][0]["environment_id"] == first_environment_id
+
+
+def test_list_provisioning_jobs_empty_environment(client):
+    environment_id = create_lifecycle_environment(client)
+
+    response = client.get(
+        f"/api/v1/jobs?environment_id={environment_id}"
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["total"] == 0
+    assert data["jobs"] == []

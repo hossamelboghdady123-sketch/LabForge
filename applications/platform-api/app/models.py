@@ -63,3 +63,27 @@ class ProvisioningJob(Base):
     finished_at = Column(DateTime(timezone=True), nullable=True)
 
     error_message = Column(Text, nullable=True)
+
+
+class EnvironmentActivityLog(Base):
+    __tablename__ = "environment_activity_logs"
+
+    id = Column(String(36), primary_key=True, index=True)
+
+    environment_id = Column(
+        String(36),
+        ForeignKey("environments.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True
+    )
+
+    action = Column(String(50), nullable=False)
+    status = Column(String(20), nullable=False, default="accepted")
+    message = Column(Text, nullable=False)
+
+    created_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        index=True
+    )

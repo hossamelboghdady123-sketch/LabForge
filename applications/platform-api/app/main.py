@@ -6,8 +6,8 @@ from fastapi import FastAPI, HTTPException, Depends, Response, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.database import get_db
-from app.models import Environment, ProvisioningJob
+from app.database import get_db, Base, engine
+from app.models import Environment, ProvisioningJob, EnvironmentActivityLog
 
 
 app = FastAPI(
@@ -15,6 +15,11 @@ app = FastAPI(
     description="Self-service Developer Platform",
     version="1.0.0"
 )
+
+
+@app.on_event("startup")
+def initialize_database_tables():
+    Base.metadata.create_all(bind=engine)
 
 
 class EnvironmentRequest(BaseModel):
@@ -29,6 +34,24 @@ class EnvironmentStatusUpdate(BaseModel):
         "ready",
         "failed"
     ]
+
+
+def record_environment_activity(
+    db: Session,
+    environment_id: str,
+    action: str,
+    message: str,
+    status: str = "accepted"
+):
+    activity = EnvironmentActivityLog(
+        id=str(uuid4()),
+        environment_id=environment_id,
+        action=action,
+        status=status,
+        message=message
+    )
+    db.add(activity)
+    return activity
 
 
 @app.get("/health")
@@ -280,6 +303,12 @@ def request_environment_provisioning(
     )
 
     db.add(job)
+    record_environment_activity(
+        db,
+        environment_id,
+        "provision",
+        f"Provisioning job {job.id} was queued."
+    )
     db.commit()
     db.refresh(job)
 
@@ -291,9 +320,199 @@ def request_environment_provisioning(
     }
 
 
+
+
+@app.post(
+    "/api/v1/environments/{environment_id}/restart",
+    status_code=202
+)
+def restart_environment(
+    environment_id: str,
+    db: Session = Depends(get_db)
+):
+    environment = db.query(Environment).filter(
+        Environment.id == environment_id
+    ).first()
+
+    if environment is None:
+        raise HTTPException(status_code=404, detail="Environment not found")
+
+    if environment.status != "ready":
+        raise HTTPException(
+            status_code=409,
+            detail="Only ready environments can be restarted"
+        )
+
+    active_job = db.query(ProvisioningJob).filter(
+        ProvisioningJob.environment_id == environment_id,
+        ProvisioningJob.status.in_(["pending", "running"])
+    ).first()
+
+    if active_job is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="An active provisioning job already exists"
+        )
+
+    job = ProvisioningJob(
+        id=str(uuid4()),
+        environment_id=environment_id,
+        status="pending",
+        attempts=0
+    )
+
+    environment.status = "provisioning"
+    db.add(job)
+
+    record_environment_activity(
+        db,
+        environment_id,
+        "restart",
+        f"Environment restart requested. New provisioning job: {job.id}."
+    )
+
+    db.commit()
+    db.refresh(job)
+
+    return {
+        "job_id": job.id,
+        "environment_id": environment_id,
+        "status": job.status,
+        "message": "Environment restart queued successfully"
+    }
+
+
+@app.post(
+    "/api/v1/jobs/{job_id}/retry",
+    status_code=202
+)
+def retry_failed_job(
+    job_id: str,
+    db: Session = Depends(get_db)
+):
+    failed_job = db.query(ProvisioningJob).filter(
+        ProvisioningJob.id == job_id
+    ).first()
+
+    if failed_job is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Provisioning job not found"
+        )
+
+    if failed_job.status != "failed":
+        raise HTTPException(
+            status_code=409,
+            detail="Only failed jobs can be retried"
+        )
+
+    environment = db.query(Environment).filter(
+        Environment.id == failed_job.environment_id
+    ).first()
+
+    if environment is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Environment not found"
+        )
+
+    if environment.status != "failed":
+        raise HTTPException(
+            status_code=409,
+            detail="Environment must be in failed state before retry"
+        )
+
+    active_job = db.query(ProvisioningJob).filter(
+        ProvisioningJob.environment_id == environment.id,
+        ProvisioningJob.status.in_(["pending", "running"])
+    ).first()
+
+    if active_job is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="An active provisioning job already exists"
+        )
+
+    # Preserve the failed job as historical evidence.
+    new_job = ProvisioningJob(
+        id=str(uuid4()),
+        environment_id=environment.id,
+        status="pending",
+        attempts=0
+    )
+
+    environment.status = "provisioning"
+    db.add(new_job)
+
+    record_environment_activity(
+        db,
+        environment.id,
+        "retry",
+        f"Retry requested for failed job {failed_job.id}. "
+        f"New provisioning job: {new_job.id}."
+    )
+
+    db.commit()
+    db.refresh(new_job)
+
+    return {
+        "job_id": new_job.id,
+        "previous_job_id": failed_job.id,
+        "environment_id": environment.id,
+        "status": new_job.status,
+        "message": "Failed job retry queued successfully"
+    }
+
+
+@app.get("/api/v1/environments/{environment_id}/activity")
+def list_environment_activity(
+    environment_id: str,
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    db: Session = Depends(get_db)
+):
+    environment = db.query(Environment).filter(
+        Environment.id == environment_id
+    ).first()
+
+    if environment is None:
+        raise HTTPException(status_code=404, detail="Environment not found")
+
+    query = db.query(EnvironmentActivityLog).filter(
+        EnvironmentActivityLog.environment_id == environment_id
+    )
+
+    total = query.count()
+
+    activities = query.order_by(
+        EnvironmentActivityLog.created_at.desc()
+    ).offset(offset).limit(limit).all()
+
+    return {
+        "environment_id": environment_id,
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+        "activities": [
+            {
+                "id": item.id,
+                "action": item.action,
+                "status": item.status,
+                "message": item.message,
+                "created_at": (
+                    item.created_at.isoformat()
+                    if item.created_at else None
+                )
+            }
+            for item in activities
+        ]
+    }
+
+
 @app.get("/api/v1/jobs")
 def list_provisioning_jobs(
     status: Optional[str] = Query(default=None),
+    environment_id: Optional[str] = Query(default=None),
     limit: int = Query(default=50, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db)
@@ -308,6 +527,11 @@ def list_provisioning_jobs(
 
     if status is not None:
         query = query.filter(ProvisioningJob.status == status)
+
+    if environment_id is not None:
+        query = query.filter(
+            ProvisioningJob.environment_id == environment_id
+        )
 
     total = query.count()
 
