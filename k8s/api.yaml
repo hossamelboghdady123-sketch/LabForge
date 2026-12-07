@@ -5,6 +5,11 @@ metadata:
   namespace: labforge
 spec:
   replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
   selector:
     matchLabels:
       app: labforge-api
@@ -17,7 +22,7 @@ spec:
       dnsPolicy: ClusterFirstWithHostNet
       containers:
         - name: api
-          image: docker.io/library/labforge-platform-api:e95d75c4ca1e
+          image: docker.io/library/labforge-platform-api:5d37508bdd2c
           imagePullPolicy: Never
           ports:
             - name: http

@@ -15,7 +15,7 @@ spec:
     spec:
       containers:
         - name: frontend
-          image: docker.io/library/labforge-developer-portal:e95d75c4ca1e
+          image: docker.io/library/labforge-developer-portal:5d37508bdd2c
           imagePullPolicy: Never
           ports:
             - name: http
