@@ -3,15 +3,15 @@ namespace: labforge
 images:
   api:
     repository: docker.io/library/labforge-platform-api
-    tag: dc659241e082
+    tag: bc10cf5492a5
     pullPolicy: Never
   worker:
     repository: docker.io/library/labforge-provisioning-worker
-    tag: dc659241e082
+    tag: bc10cf5492a5
     pullPolicy: Never
   frontend:
     repository: docker.io/library/labforge-developer-portal
-    tag: dc659241e082
+    tag: bc10cf5492a5
     pullPolicy: Never
 
 api:
