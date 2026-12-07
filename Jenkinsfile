@@ -389,22 +389,35 @@ ASKPASS_EOF
                         fi
 
                         python3 - "$SHORT_SHA" <<'PYTHON_EOF'
-import re
 import sys
 from pathlib import Path
 
 tag = sys.argv[1]
 path = Path("helm/labforge/values.yaml")
-content = path.read_text()
+lines = path.read_text().splitlines()
 
 for image in ("api", "worker", "frontend"):
-    pattern = rf"(?m)^([ \t]*{image}:\s*\n(?:[ \t]+[^\n]*\n)*?[ \t]+tag:\s*).*$"
-    content, count = re.subn(pattern, lambda m: m.group(1) + tag, content, count=1)
-    if count != 1:
-        raise SystemExit(f"Could not update image tag for: {image}")
+    found = False
+    for i, line in enumerate(lines):
+        if line.strip() == image + ":":
+            parent_indent = len(line) - len(line.lstrip())
+            for j in range(i + 1, len(lines)):
+                current = lines[j]
+                if not current.strip():
+                    continue
+                indent = len(current) - len(current.lstrip())
+                if indent <= parent_indent:
+                    break
+                if current.strip().startswith("tag:"):
+                    lines[j] = current[:indent] + "tag: " + tag
+                    found = True
+                    break
+            break
+    if not found:
+        raise SystemExit("Could not find tag for " + image)
 
-path.write_text(content)
-print(f"Updated all three image tags to {tag}")
+path.write_text(chr(10).join(lines) + chr(10))
+print("Updated all three image tags to " + tag)
 PYTHON_EOF
 
                         git add helm/labforge/values.yaml
