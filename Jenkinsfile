@@ -431,6 +431,8 @@ PYTHON_EOF
                 }
             }
         }
+    }
+
     post {
         always {
             junit(
