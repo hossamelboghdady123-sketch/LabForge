@@ -1,0 +1,42 @@
+namespace: labforge
+
+images:
+  api:
+    repository: docker.io/library/labforge-platform-api
+    tag: dc659241e082
+    pullPolicy: Never
+  worker:
+    repository: docker.io/library/labforge-provisioning-worker
+    tag: dc659241e082
+    pullPolicy: Never
+  frontend:
+    repository: docker.io/library/labforge-developer-portal
+    tag: dc659241e082
+    pullPolicy: Never
+
+api:
+  replicas: 1
+  hostNetwork: true
+  servicePort: 8000
+  strategy:
+    maxSurge: 0
+    maxUnavailable: 1
+
+worker:
+  replicas: 1
+  hostNetwork: true
+  env:
+    POLL_INTERVAL_SECONDS: "5"
+    SIMULATION_SECONDS: "3"
+    LEASE_DURATION_SECONDS: "60"
+    LEASE_RENEW_INTERVAL_SECONDS: "20"
+    MAX_ATTEMPTS: "3"
+    FAIL_UNTIL_ATTEMPT: "0"
+
+frontend:
+  replicas: 1
+  servicePort: 80
+  nodePort: 30080
+
+database:
+  existingSecret: labforge-db
