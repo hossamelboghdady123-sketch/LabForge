@@ -341,56 +341,68 @@ pipeline {
             }
         }
 
-        stage('Kubernetes Deployment') {
+        stage('GitOps Image Update') {
             steps {
-                sh '''
-                    set -eu
+                withCredentials([usernamePassword(
+                    credentialsId: 'github-push-token',
+                    usernameVariable: 'GITHUB_USERNAME',
+                    passwordVariable: 'GITHUB_TOKEN'
+                )]) {
+                    sh(script: '''
+                        set -eu
+                        set +x
 
-                    SHORT_SHA=$(git rev-parse --short=12 HEAD)
-                    ARCHIVE="/var/lib/jenkins/workspace/LabForge-CI/labforge-images.tar"
-                    KUBECONFIG="/var/lib/jenkins/.kube/labforge.kubeconfig"
-                    K3S="/usr/local/bin/k3s"
+                        SHORT_SHA=$(git rev-parse --short=12 HEAD)
+                        ARCHIVE="/var/lib/jenkins/workspace/LabForge-CI/labforge-images.tar"
+                        ASKPASS="$WORKSPACE/.git-askpass.sh"
 
-                    echo "===== EXPORT PIPELINE IMAGES ====="
-                    rm -f "$ARCHIVE"
+                        trap 'rm -f "$ASKPASS" "$ARCHIVE"' EXIT
 
-                    docker save -o "$ARCHIVE" \
-                      "labforge-platform-api:$SHORT_SHA" \
-                      "labforge-provisioning-worker:$SHORT_SHA" \
-                      "labforge-developer-portal:$SHORT_SHA"
+                        docker save \
+                          "labforge-platform-api:$SHORT_SHA" \
+                          "labforge-provisioning-worker:$SHORT_SHA" \
+                          "labforge-developer-portal:$SHORT_SHA" \
+                          -o "$ARCHIVE"
 
-                    echo "===== IMPORT IMAGES INTO K3S ====="
-                    sudo -n /usr/local/sbin/labforge-import-images
-                    rm -f "$ARCHIVE"
+                        sudo -n /usr/local/sbin/labforge-import-images
 
-                    echo "===== UPDATE KUBERNETES DEPLOYMENTS ====="
-                    "$K3S" kubectl --kubeconfig "$KUBECONFIG" -n labforge \
-                      set image deployment/labforge-api \
-                      api="docker.io/library/labforge-platform-api:$SHORT_SHA"
+                        cat > "$ASKPASS" <<'ASKPASS_EOF'
+#!/bin/sh
+case "$1" in
+  *Username*) printf '%s\\n' "$GITHUB_USERNAME" ;;
+  *Password*) printf '%s\\n' "$GITHUB_TOKEN" ;;
+  *) exit 1 ;;
+esac
+ASKPASS_EOF
+                        chmod 700 "$ASKPASS"
 
-                    "$K3S" kubectl --kubeconfig "$KUBECONFIG" -n labforge \
-                      set image deployment/labforge-worker \
-                      worker="docker.io/library/labforge-provisioning-worker:$SHORT_SHA"
+                        git config user.name "Jenkins CI"
+                        git config user.email "jenkins@localhost"
 
-                    "$K3S" kubectl --kubeconfig "$KUBECONFIG" -n labforge \
-                      set image deployment/labforge-frontend \
-                      frontend="docker.io/library/labforge-developer-portal:$SHORT_SHA"
+                        git fetch origin main
+                        if git ls-remote --exit-code --heads origin gitops >/dev/null 2>&1; then
+                            git fetch origin gitops
+                            git checkout -B gitops origin/gitops
+                        else
+                            git checkout -B gitops origin/main
+                        fi
 
-                    echo "===== WAIT FOR ROLLOUT ====="
-                    "$K3S" kubectl --kubeconfig "$KUBECONFIG" -n labforge \
-                      rollout status deployment/labforge-api --timeout=180s
+                        TAG_COUNT=$(grep -Ec '^      tag:' helm/labforge/values.yaml)
+                        test "$TAG_COUNT" -eq 3
+                        sed -i -E 's/^(      tag:).*/\1 '"$SHORT_SHA"'/' helm/labforge/values.yaml
+                        echo "Updated all three Helm image tags to $SHORT_SHA"
 
-                    "$K3S" kubectl --kubeconfig "$KUBECONFIG" -n labforge \
-                      rollout status deployment/labforge-worker --timeout=180s
-
-                    "$K3S" kubectl --kubeconfig "$KUBECONFIG" -n labforge \
-                      rollout status deployment/labforge-frontend --timeout=180s
-
-                    echo "===== KUBERNETES DEPLOYMENT COMPLETED ====="
-                '''
+                        git add helm/labforge/values.yaml
+                        if ! git diff --cached --quiet; then
+                            git commit -m "Update LabForge images to $SHORT_SHA"
+                            GIT_ASKPASS="$ASKPASS" GIT_TERMINAL_PROMPT=0 git push origin HEAD:refs/heads/gitops
+                        else
+                            echo "No Helm values changes."
+                        fi
+                    ''')
+                }
             }
         }
-
     }
 
     post {
