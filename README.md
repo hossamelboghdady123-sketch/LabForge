@@ -47,3 +47,43 @@ It does not include DevSecOps or OpenShift.
 ## Architecture
 
 See [Architecture Documentation](docs/architecture/architecture.md).
+
+## Kubernetes Deployment
+
+LabForge has been deployed and validated on a local Kubernetes cluster
+using K3s.
+
+### Kubernetes Components
+
+- **API:** FastAPI deployment with readiness and liveness probes.
+- **Frontend:** React application served by Nginx.
+- **Worker:** Background provisioning worker deployment.
+- **Services:** ClusterIP for internal API access and NodePort for frontend access.
+- **Namespace:** `labforge`
+
+### Deployment Details
+
+- Kubernetes manifests are maintained in the `k8s/` directory.
+- Container images are built with Docker and imported into the K3s containerd runtime.
+- Deployments use commit-based image tags.
+- PostgreSQL remains in its existing Docker container and persistent volume.
+- API and Worker connect to PostgreSQL through the local host network.
+- Frontend is exposed through NodePort `30080`.
+
+### Access
+
+- Frontend: `http://<k3s-node-ip>:30080`
+- API: `http://<k3s-node-ip>:8000`
+- Health endpoint: `/health`
+
+### End-to-End Validation
+
+The local K3s deployment was tested by:
+
+1. Creating a Development environment through the API.
+2. Requesting a provisioning job.
+3. Processing the job using the Kubernetes Worker.
+4. Verifying that the job completed successfully.
+5. Confirming that the environment reached the `ready` state.
+
+The tested provisioning job completed successfully in one attempt.
