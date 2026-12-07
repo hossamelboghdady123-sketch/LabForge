@@ -340,6 +340,57 @@ pipeline {
                 '''
             }
         }
+
+        stage('Kubernetes Deployment') {
+            steps {
+                sh '''
+                    set -eu
+
+                    SHORT_SHA=$(git rev-parse --short=12 HEAD)
+                    ARCHIVE="/var/lib/jenkins/workspace/LabForge-CI/labforge-images.tar"
+                    KUBECONFIG="/var/lib/jenkins/.kube/labforge.kubeconfig"
+                    K3S="/usr/local/bin/k3s"
+
+                    echo "===== EXPORT PIPELINE IMAGES ====="
+                    rm -f "$ARCHIVE"
+
+                    docker save -o "$ARCHIVE" \
+                      "labforge-platform-api:$SHORT_SHA" \
+                      "labforge-provisioning-worker:$SHORT_SHA" \
+                      "labforge-developer-portal:$SHORT_SHA"
+
+                    echo "===== IMPORT IMAGES INTO K3S ====="
+                    sudo -n /usr/local/sbin/labforge-import-images
+                    rm -f "$ARCHIVE"
+
+                    echo "===== UPDATE KUBERNETES DEPLOYMENTS ====="
+                    "$K3S" kubectl --kubeconfig "$KUBECONFIG" -n labforge \
+                      set image deployment/labforge-api \
+                      api="docker.io/library/labforge-platform-api:$SHORT_SHA"
+
+                    "$K3S" kubectl --kubeconfig "$KUBECONFIG" -n labforge \
+                      set image deployment/labforge-worker \
+                      worker="docker.io/library/labforge-provisioning-worker:$SHORT_SHA"
+
+                    "$K3S" kubectl --kubeconfig "$KUBECONFIG" -n labforge \
+                      set image deployment/labforge-frontend \
+                      frontend="docker.io/library/labforge-developer-portal:$SHORT_SHA"
+
+                    echo "===== WAIT FOR ROLLOUT ====="
+                    "$K3S" kubectl --kubeconfig "$KUBECONFIG" -n labforge \
+                      rollout status deployment/labforge-api --timeout=180s
+
+                    "$K3S" kubectl --kubeconfig "$KUBECONFIG" -n labforge \
+                      rollout status deployment/labforge-worker --timeout=180s
+
+                    "$K3S" kubectl --kubeconfig "$KUBECONFIG" -n labforge \
+                      rollout status deployment/labforge-frontend --timeout=180s
+
+                    echo "===== KUBERNETES DEPLOYMENT COMPLETED ====="
+                '''
+            }
+        }
+
     }
 
     post {
