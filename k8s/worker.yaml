@@ -1,0 +1,37 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: labforge-worker
+  namespace: labforge
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: labforge-worker
+  template:
+    metadata:
+      labels:
+        app: labforge-worker
+    spec:
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      containers:
+        - name: worker
+          image: docker.io/library/labforge-provisioning-worker:e95d75c4ca1e
+          imagePullPolicy: Never
+          envFrom:
+            - secretRef:
+                name: labforge-db
+          env:
+            - name: POLL_INTERVAL_SECONDS
+              value: "5"
+            - name: SIMULATION_SECONDS
+              value: "3"
+            - name: LEASE_DURATION_SECONDS
+              value: "60"
+            - name: LEASE_RENEW_INTERVAL_SECONDS
+              value: "20"
+            - name: MAX_ATTEMPTS
+              value: "3"
+            - name: FAIL_UNTIL_ATTEMPT
+              value: "0"
