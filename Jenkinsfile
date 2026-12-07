@@ -369,8 +369,8 @@ pipeline {
                         cat > "$ASKPASS" <<'ASKPASS_EOF'
 #!/bin/sh
 case "$1" in
-  *Username*) printf '%s\\n' "$GITHUB_USERNAME" ;;
-  *Password*) printf '%s\\n' "$GITHUB_TOKEN" ;;
+  *Username*) printf '%s\n' "$GITHUB_USERNAME" ;;
+  *Password*) printf '%s\n' "$GITHUB_TOKEN" ;;
   *) exit 1 ;;
 esac
 ASKPASS_EOF
@@ -383,14 +383,29 @@ ASKPASS_EOF
                         if git ls-remote --exit-code --heads origin gitops >/dev/null 2>&1; then
                             git fetch origin gitops
                             git checkout -B gitops origin/gitops
+                            git merge --no-edit origin/main
                         else
                             git checkout -B gitops origin/main
                         fi
 
-                        TAG_COUNT=$(grep -Ec '^      tag:' helm/labforge/values.yaml)
-                        test "$TAG_COUNT" -eq 3
-                        sed -i -E 's/^(      tag:).*/\1 '"$SHORT_SHA"'/' helm/labforge/values.yaml
-                        echo "Updated all three Helm image tags to $SHORT_SHA"
+                        python3 - "$SHORT_SHA" <<'PYTHON_EOF'
+import re
+import sys
+from pathlib import Path
+
+tag = sys.argv[1]
+path = Path("helm/labforge/values.yaml")
+content = path.read_text()
+
+for image in ("api", "worker", "frontend"):
+    pattern = rf"(?m)^([ \t]*{image}:\s*\n(?:[ \t]+[^\n]*\n)*?[ \t]+tag:\s*).*$"
+    content, count = re.subn(pattern, lambda m: m.group(1) + tag, content, count=1)
+    if count != 1:
+        raise SystemExit(f"Could not update image tag for: {image}")
+
+path.write_text(content)
+print(f"Updated all three image tags to {tag}")
+PYTHON_EOF
 
                         git add helm/labforge/values.yaml
                         if ! git diff --cached --quiet; then
@@ -403,8 +418,6 @@ ASKPASS_EOF
                 }
             }
         }
-    }
-
     post {
         always {
             junit(
