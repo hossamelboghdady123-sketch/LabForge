@@ -107,6 +107,27 @@ pipeline {
             }
         }
 
+        stage('Ansible Infrastructure Validation') {
+            steps {
+                sh '''
+                    set -eu
+
+                    echo "===== ANSIBLE INFRASTRUCTURE VALIDATION ====="
+
+                    command -v ansible-playbook
+
+                    ansible-playbook \
+                      -i ansible/inventory/hosts.yml \
+                      ansible/site.yml \
+                      --syntax-check
+
+                    ansible-playbook \
+                      -i ansible/inventory/hosts.yml \
+                      ansible/site.yml
+                '''
+            }
+        }
+
         stage('Docker Image Build') {
             steps {
                 sh '''
