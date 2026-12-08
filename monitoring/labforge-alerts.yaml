@@ -1,0 +1,77 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: labforge-platform-alerts
+  namespace: monitoring
+  labels:
+    release: monitoring
+spec:
+  groups:
+    - name: labforge.availability
+      rules:
+        - alert: LabForgePodNotReady
+          expr: |
+            kube_pod_status_ready{
+              namespace="labforge",
+              condition="true"
+            } == 0
+          for: 2m
+          labels:
+            severity: warning
+            team: labforge
+          annotations:
+            summary: "LabForge pod is not ready"
+            description: "Pod {{ $labels.pod }} has been not ready for more than 2 minutes."
+
+        - alert: LabForgeDeploymentReplicasMismatch
+          expr: |
+            kube_deployment_spec_replicas{
+              namespace="labforge"
+            }
+            >
+            kube_deployment_status_replicas_available{
+              namespace="labforge"
+            }
+          for: 3m
+          labels:
+            severity: critical
+            team: labforge
+          annotations:
+            summary: "LabForge deployment has unavailable replicas"
+            description: "Deployment {{ $labels.deployment }} has unavailable replicas."
+
+    - name: labforge.resources
+      rules:
+        - alert: LabForgeHighCPU
+          expr: |
+            sum by (pod) (
+              rate(container_cpu_usage_seconds_total{
+                namespace="labforge",
+                container!="",
+                image!=""
+              }[5m])
+            ) > 0.8
+          for: 5m
+          labels:
+            severity: warning
+            team: labforge
+          annotations:
+            summary: "High CPU usage in LabForge"
+            description: "Pod {{ $labels.pod }} CPU usage is above 0.8 cores."
+
+        - alert: LabForgeHighMemory
+          expr: |
+            sum by (pod) (
+              container_memory_working_set_bytes{
+                namespace="labforge",
+                container!="",
+                image!=""
+              }
+            ) > 536870912
+          for: 5m
+          labels:
+            severity: warning
+            team: labforge
+          annotations:
+            summary: "High memory usage in LabForge"
+            description: "Pod {{ $labels.pod }} memory usage is above 512 MiB."

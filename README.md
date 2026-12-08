@@ -87,3 +87,17 @@ The local K3s deployment was tested by:
 5. Confirming that the environment reached the `ready` state.
 
 The tested provisioning job completed successfully in one attempt.
+---
+
+## Documentation
+
+Detailed project documentation:
+
+### Architecture & CI/CD
+- [System Architecture](docs/architecture/architecture.md)
+- [CI/CD and GitOps Workflow](docs/architecture/cicd-gitops.md)
+
+### Operations
+- [Monitoring and Alerting](docs/operations/monitoring.md)
+- [Infrastructure as Code](docs/operations/infrastructure-as-code.md)
+- [Operations Runbook](docs/operations/runbook.md)
